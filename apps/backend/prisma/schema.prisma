@@ -1,0 +1,497 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Пользователи системы
+model User {
+  id            String    @id @default(cuid())
+  email         String?   @unique
+  phone         String?   @unique
+  password      String?
+  vkId          String?   @unique
+  vkAccessToken String?
+  telegramId    String?   @unique
+  firstName     String?
+  lastName      String?
+  avatar        String?
+  role          UserRole  @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  isEmailVerified Boolean @default(false)
+  isPhoneVerified Boolean @default(false)
+  
+  // Бонусы и лояльность
+  bonusPoints   Int       @default(0)
+  
+  // Связи
+  addresses     Address[]
+  orders        Order[]
+  favorites     Favorite[]
+  cart          Cart?
+  reviews       Review[]
+  
+  // Timestamps
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  @@map("users")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  MANAGER
+  COURIER
+  CHEF
+  CASHIER
+}
+
+// Адреса пользователей
+model Address {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        AddressType @default(DELIVERY)
+  title       String?  // "Дом", "Офис" и т.д.
+  street      String
+  house       String
+  building    String?
+  apartment   String?
+  entrance    String?
+  floor       String?
+  intercom    String?
+  comment     String?
+  latitude    Float?
+  longitude   Float?
+  isDefault   Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("addresses")
+}
+
+enum AddressType {
+  DELIVERY
+  PICKUP
+}
+
+// Группы товаров (древовидная структура)
+model ProductGroup {
+  id          String         @id @default(cuid())
+  name        String
+  slug        String         @unique
+  description String?
+  image       String?
+  icon        String?
+  sortOrder   Int            @default(0)
+  isActive    Boolean        @default(true)
+  
+  // Древовидная структура
+  parentId    String?
+  parent      ProductGroup?  @relation("ProductGroupTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    ProductGroup[] @relation("ProductGroupTree")
+  
+  // Связи
+  categories  Category[]
+  products    Product[]
+  
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  
+  @@map("product_groups")
+}
+
+// Категории меню
+model Category {
+  id          String        @id @default(cuid())
+  name        String
+  slug        String        @unique
+  description String?
+  image       String?
+  icon        String?
+  sortOrder   Int           @default(0)
+  isActive    Boolean       @default(true)
+  
+  // Связь с группой
+  groupId     String?
+  group       ProductGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  
+  products    Product[]
+  
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  
+  @@map("categories")
+}
+
+// Ингредиенты (для рецептов)
+model Ingredient {
+  id          String      @id @default(cuid())
+  name        String
+  unit        String      // кг, л, шт и т.д.
+  stock       Decimal     @db.Decimal(10, 3) @default(0) // остаток на складе
+  minStock    Decimal?    @db.Decimal(10, 3) // минимальный остаток для уведомления
+  cost        Decimal?    @db.Decimal(10, 2) // себестоимость за единицу
+  
+  recipeItems RecipeItem[]
+  
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  
+  @@map("ingredients")
+}
+
+// Рецепты товаров
+model Recipe {
+  id          String      @id @default(cuid())
+  productId   String      @unique
+  product     Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  items       RecipeItem[]
+  
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  
+  @@map("recipes")
+}
+
+model RecipeItem {
+  id            String     @id @default(cuid())
+  recipeId      String
+  recipe        Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  ingredientId  String
+  ingredient    Ingredient @relation(fields: [ingredientId], references: [id])
+  quantity      Decimal    @db.Decimal(10, 3) // количество ингредиента в рецепте
+  
+  createdAt     DateTime   @default(now())
+  
+  @@unique([recipeId, ingredientId])
+  @@map("recipe_items")
+}
+
+// Цены товаров (для разных точек)
+model ProductPrice {
+  id          String   @id @default(cuid())
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  restaurantId String? // null = базовая цена для всех
+  basePrice   Decimal  @db.Decimal(10, 2) // базовая цена
+  markup      Decimal  @db.Decimal(5, 2) @default(0) // наценка в %
+  finalPrice  Decimal  @db.Decimal(10, 2) // итоговая цена (basePrice * (1 + markup/100))
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([productId, restaurantId])
+  @@map("product_prices")
+}
+
+// Настройки видимости товаров по времени
+model ProductVisibility {
+  id          String   @id @default(cuid())
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  startTime   String   // HH:mm формат
+  endTime     String   // HH:mm формат
+  daysOfWeek  Int[]    // 0-6 (воскресенье-суббота)
+  isActive    Boolean  @default(true)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("product_visibilities")
+}
+
+// Товары/Блюда
+model Product {
+  id            String        @id @default(cuid())
+  categoryId    String
+  category      Category      @relation(fields: [categoryId], references: [id])
+  groupId       String?
+  group         ProductGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  name          String
+  slug          String        @unique
+  barcode       String?       @unique // штрих-код товара
+  description   String?
+  image         String?
+  images        String[]      @default([])
+  price         Decimal       @db.Decimal(10, 2) // базовая цена (для обратной совместимости)
+  oldPrice      Decimal?      @db.Decimal(10, 2)
+  
+  // Характеристики и тех карта
+  weight        Int?          // в граммах
+  calories      Int?
+  proteins      Decimal?      @db.Decimal(5, 2)
+  fats          Decimal?      @db.Decimal(5, 2)
+  carbs         Decimal?      @db.Decimal(5, 2)
+  ingredients   String[]      @default([]) // состав блюда
+  allergens     String[]      @default([]) // аллергены
+  cookingTime   Int?          // время приготовления в минутах
+  shelfLife     String?       // срок хранения
+  
+  // Фильтры
+  isVegetarian  Boolean       @default(false)
+  isVegan       Boolean       @default(false)
+  isSpicy       Boolean       @default(false)
+  isNew         Boolean       @default(false)
+  isPopular     Boolean       @default(false)
+  
+  // Наличие и активность
+  isAvailable   Boolean       @default(true)
+  stock         Int?          // остаток на складе
+  
+  // Связи
+  modifiers      ProductModifier[]
+  orderItems     OrderItem[]
+  favorites      Favorite[]
+  reviews        Review[]
+  cartItems      CartItem[]
+  recipe         Recipe?
+  prices         ProductPrice[]
+  visibilities   ProductVisibility[]
+  
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  
+  @@map("products")
+}
+
+// Модификаторы товара (например, размер порции, добавки)
+model Modifier {
+  id          String            @id @default(cuid())
+  name        String
+  description String?
+  type        ModifierType
+  isRequired  Boolean           @default(false)
+  sortOrder   Int               @default(0)
+  
+  options     ModifierOption[]
+  products    ProductModifier[]
+  
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  
+  @@map("modifiers")
+}
+
+enum ModifierType {
+  SIZE      // Размер порции
+  ADDON     // Добавки
+  SPICINESS // Острота
+  OTHER
+}
+
+// Варианты модификатора
+model ModifierOption {
+  id          String    @id @default(cuid())
+  modifierId  String
+  modifier    Modifier  @relation(fields: [modifierId], references: [id], onDelete: Cascade)
+  name        String
+  price       Decimal   @db.Decimal(10, 2) @default(0)
+  isAvailable Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  @@map("modifier_options")
+}
+
+// Связь товаров и модификаторов
+model ProductModifier {
+  id          String    @id @default(cuid())
+  productId   String
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  modifierId  String
+  modifier    Modifier  @relation(fields: [modifierId], references: [id], onDelete: Cascade)
+  
+  @@unique([productId, modifierId])
+  @@map("product_modifiers")
+}
+
+// Корзина
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+  
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  
+  @@map("carts")
+}
+
+// Элементы корзины
+model CartItem {
+  id          String   @id @default(cuid())
+  cartId      String
+  cart        Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id])
+  quantity    Int      @default(1)
+  price       Decimal  @db.Decimal(10, 2) // цена на момент добавления
+  modifiers   Json?    // выбранные модификаторы
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("cart_items")
+}
+
+// Заказы
+model Order {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  orderNumber     String        @unique
+  
+  // Тип заказа
+  type            OrderType
+  status          OrderStatus   @default(PENDING)
+  
+  // Адрес
+  deliveryAddress String?       // JSON с адресом
+  restaurantId    String?       // для самовывоза
+  
+  // Время
+  deliveryTime    DateTime?     // желаемое время доставки
+  readyAt         DateTime?     // время готовности
+  deliveredAt     DateTime?
+  
+  // Стоимость
+  subtotal        Decimal       @db.Decimal(10, 2)
+  deliveryFee     Decimal       @db.Decimal(10, 2) @default(0)
+  discount        Decimal       @db.Decimal(10, 2) @default(0)
+  bonusPointsUsed Int           @default(0)
+  bonusPointsEarned Int         @default(0)
+  total           Decimal       @db.Decimal(10, 2)
+  
+  // Оплата
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(PENDING)
+  paymentId       String?       // ID платежа в платежной системе
+  
+  // Комментарии
+  comment         String?
+  adminComment    String?
+  
+  // Связи
+  items           OrderItem[]
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  @@map("orders")
+}
+
+enum OrderType {
+  DELIVERY   // Доставка
+  PICKUP     // Самовывоз
+  TAKEAWAY   // Take Away
+}
+
+enum OrderStatus {
+  PENDING        // Ожидает подтверждения
+  CONFIRMED      // Подтвержден
+  PREPARING      // Готовится
+  READY          // Готов
+  IN_DELIVERY    // В доставке
+  DELIVERED      // Доставлен
+  COMPLETED      // Завершен
+  CANCELLED      // Отменен
+}
+
+enum PaymentMethod {
+  CARD           // Банковская карта
+  SBP            // СБП
+  CASH           // Наличные
+  BONUS          // Бонусные баллы
+  ONLINE_WALLET  // Электронный кошелек
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+// Элементы заказа
+model OrderItem {
+  id          String   @id @default(cuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id])
+  quantity    Int
+  price       Decimal  @db.Decimal(10, 2)
+  modifiers   Json?    // выбранные модификаторы
+  
+  createdAt   DateTime @default(now())
+  
+  @@map("order_items")
+}
+
+// Избранное
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@unique([userId, productId])
+  @@map("favorites")
+}
+
+// Отзывы
+model Review {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderId   String?  // связь с заказом (опционально)
+  rating    Int      // 1-5
+  comment   String?
+  isApproved Boolean @default(false)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@map("reviews")
+}
+
+// Рестораны/Точки
+model Restaurant {
+  id          String   @id @default(cuid())
+  name        String
+  address     String
+  phone       String
+  email       String?
+  latitude    Float?
+  longitude   Float?
+  isActive    Boolean  @default(true)
+  
+  // График работы
+  workSchedule Json?   // JSON с расписанием
+  
+  // Зоны доставки
+  deliveryZones Json?  // JSON с полигонами зон доставки
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("restaurants")
+}
